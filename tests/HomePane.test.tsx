@@ -36,7 +36,7 @@ describe("HomePane projects", () => {
     expect(meenDodMeen.getAttribute("href")).toBe("https://meendodmeen.com/");
     expect(meenDodMeen.getAttribute("target")).toBe("_blank");
     expect(meenDodMeen.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(meenDodMeen.textContent).toContain("In progress");
+    expect(meenDodMeen.textContent).toContain("Done");
     expect(meenDodMeen.querySelector(".lucide-gamepad-2")).not.toBeNull();
     expect(meenDodMeen.querySelector(".lucide-external-link")).not.toBeNull();
   });
@@ -71,7 +71,7 @@ describe("HomePane projects", () => {
 
     expect(radarCard.textContent).toContain("In progress");
     expect(tigerCard.textContent).toContain("On hold");
-    expect(inProgressTags).toHaveLength(2);
+    expect(inProgressTags).toHaveLength(1);
     expect(doneTags).toHaveLength(PROJECTS.filter((project) => project.status === "done").length);
     expect(inProgressTags[0].className).toContain("bg-warning/15");
     expect(onHoldTag.className).toContain("bg-neutral-500/15");

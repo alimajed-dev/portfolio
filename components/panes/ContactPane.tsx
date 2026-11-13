@@ -44,6 +44,14 @@ function LinkIcon({ icon }: { icon: SocialLink["icon"] }) {
           <path d="M9 18c-4.51 2-5-2-7-2" />
         </svg>
       );
+    case "instagram":
+      return (
+        <svg {...svgProps}>
+          <rect x="3" y="3" width="18" height="18" rx="5" />
+          <circle cx="12" cy="12" r="4" />
+          <circle cx="17.5" cy="6.5" r="0.8" fill="currentColor" stroke="none" />
+        </svg>
+      );
     case "x":
       return <span className="text-[13px] font-bold">X</span>;
   }
@@ -79,6 +87,7 @@ export function ContactPane() {
               linkedin: "LinkedIn",
               x: "X (Twitter)",
               youtube: "YouTube",
+              instagram: "Instagram",
               github: "GitHub",
             }[link.icon];
 

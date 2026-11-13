@@ -37,7 +37,7 @@ export type SocialLink = {
   id: string;
   label: string;
   href: string;
-  icon: "mail" | "linkedin" | "x" | "youtube" | "github";
+  icon: "mail" | "linkedin" | "x" | "youtube" | "instagram" | "github";
 };
 
 export const SOCIAL_LINKS: SocialLink[] = [
@@ -59,6 +59,12 @@ export const SOCIAL_LINKS: SocialLink[] = [
     label: "youtube.com/@alimajed93",
     href: "https://www.youtube.com/@alimajed93",
     icon: "youtube",
+  },
+  {
+    id: "instagram",
+    label: "instagram.com/eng.alimajed",
+    href: "https://www.instagram.com/eng.alimajed/",
+    icon: "instagram",
   },
   {
     id: "github",
@@ -161,7 +167,7 @@ export const PROJECTS: Project[] = [
     subtitle: "Social trivia for game night",
     experience: "agent",
     externalUrl: "https://meendodmeen.com/",
-    status: "in-progress",
+    status: "done",
     cardEyebrow: "Game-night trivia",
     cardTitle: "Bring the whole room into the game",
     cardBody:

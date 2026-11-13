@@ -20,6 +20,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ContactPane copy actions", () => {
+  it("links to the Instagram profile in a new tab", () => {
+    render(<ContactPane />);
+
+    const instagram = screen.getByRole("link", { name: /Instagram/ });
+    expect(instagram.getAttribute("href")).toBe("https://www.instagram.com/eng.alimajed/");
+    expect(instagram.getAttribute("target")).toBe("_blank");
+    expect(instagram.getAttribute("rel")).toBe("noreferrer noopener");
+  });
+
   it("uses the short contact greeting", () => {
     render(<ContactPane />);
 
