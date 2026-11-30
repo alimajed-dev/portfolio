@@ -56,8 +56,8 @@ export const SOCIAL_LINKS: SocialLink[] = [
   { id: "x", label: "x.com/AliMajed93", href: "https://x.com/AliMajed93", icon: "x" },
   {
     id: "youtube",
-    label: "youtube.com/@alimajed93",
-    href: "https://www.youtube.com/@alimajed93",
+    label: "youtube.com/@eng.alimajed",
+    href: "https://www.youtube.com/@eng.alimajed",
     icon: "youtube",
   },
   {

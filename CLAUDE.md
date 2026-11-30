@@ -114,7 +114,7 @@ the shared palette and surfaces, not older interaction/layout details.)
     Web Development, copy already in the mockup) + "Get in touch" CTA button.
   - Contact selected: "Let's build something." heading + short line + email
     CTA button + link rows for email, LinkedIn (linkedin.com/in/ali-majed),
-    X (x.com/AliMajed93), YouTube (youtube.com/@alimajed93), GitHub
+    X (x.com/AliMajed93), YouTube (youtube.com/@eng.alimajed), GitHub
     (github.com/alimajed-dev). Direct links only, no contact form.
   - Writing & Media selected: featured external article + a newest-first grid
     of YouTube videos. Content lives in `WRITING_MEDIA` in `lib/site.ts`; the
