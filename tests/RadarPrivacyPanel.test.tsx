@@ -13,7 +13,7 @@ describe("RadarPrivacyPanel", () => {
     expect(screen.getByText(/reply momentum and density/i)).toBeTruthy();
     expect(screen.getByText(/not sent to an external AI provider/i)).toBeTruthy();
     expect(screen.getByText(/never used to train or fine-tune a model/i)).toBeTruthy();
-    expect(screen.getByText(/removes X Content within 24 hours/i)).toBeTruthy();
+    expect(screen.getByText(/deletes X Content within 24 hours/i)).toBeTruthy();
     expect(screen.getByText(/one-way hash/i)).toBeTruthy();
     expect(screen.getByText(/removal requests are handled within 24 hours/i)).toBeTruthy();
     expect(screen.getByText("Operational monitoring")).toBeTruthy();

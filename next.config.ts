@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 
 /**
- * Canonical host. Both majedali.com and www.majedali.com resolve to Railway and
+ * Canonical host. Both majedali.com and www.majedali.com resolve to Vercel and
  * serve the site, so without this they are two URLs for identical content —
  * which splits SEO signals and reports as two hostnames in analytics.
  */
@@ -30,7 +30,7 @@ const SECURITY_HEADERS = [
     value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
   },
   {
-    // One year, no `includeSubDomains` and no `preload`: Railway serves the
+    // One year, no `includeSubDomains` and no `preload`: the host serves the
     // apex over HTTPS only, but a future subdomain shouldn't inherit a pin that
     // takes a year to expire, and preload is effectively irreversible.
     key: "Strict-Transport-Security",

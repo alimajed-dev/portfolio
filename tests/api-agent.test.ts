@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NextRequest } from "next/server";
@@ -48,8 +48,8 @@ async function events(response: Response): Promise<AgentEvent[]> {
 }
 
 /** True when the visitor's concurrency slot came back, i.e. `release` ran. */
-function slotIsFree(ip = "203.0.113.7"): boolean {
-  const probe = rateLimit.reserveRun(ip);
+async function slotIsFree(ip = "203.0.113.7"): Promise<boolean> {
+  const probe = await rateLimit.reserveRun(ip);
   if (probe.ok) probe.release();
   return probe.ok;
 }
@@ -103,6 +103,29 @@ describe("POST /api/agent — rejections", () => {
     }
   });
 
+  it("fails closed with a 503 when the usage store cannot record the run", async () => {
+    // A file where the data directory should be makes every usage write fail.
+    const blocker = path.join(rateLimitDirectory, "not-a-directory");
+    writeFileSync(blocker, "");
+    vi.resetModules();
+    vi.stubEnv("RATE_LIMIT_DATA_DIR", blocker);
+    const monitoring = await import("@/lib/monitoring");
+    const orchestrator = await import("@/lib/orchestrator");
+    (orchestrator.runPipeline as typeof runPipeline).mockResolvedValue(undefined);
+    const { POST: isolatedPost } = await import("@/app/api/agent/route");
+
+    const response = await isolatedPost(post({ message: "hello" }));
+
+    expect(response.status).toBe(503);
+    const [event] = await events(response);
+    expect(event).toMatchObject({ type: "error", message: expect.stringMatching(/can't start a run/i) });
+    expect(orchestrator.runPipeline).not.toHaveBeenCalled();
+    expect(monitoring.captureOperationalError).toHaveBeenCalledWith(expect.any(Error), {
+      area: "agent-route",
+      code: "rate_limit_store_failed",
+    });
+  });
+
   it("answers 503 when provider credentials are absent", async () => {
     missingKeys.mockReturnValue(["GEMINI_API_KEY", "GROQ_API_KEY"]);
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -127,7 +150,7 @@ describe("POST /api/agent — rejections", () => {
 
   it("answers 429 with Retry-After once the visitor's quota is spent", async () => {
     for (let i = 0; i < rateLimit.LIMITS.RUNS_PER_DAY; i += 1) {
-      const spent = rateLimit.reserveRun("203.0.113.7");
+      const spent = await rateLimit.reserveRun("203.0.113.7");
       if (spent.ok) spent.release();
     }
 
@@ -142,7 +165,7 @@ describe("POST /api/agent — rejections", () => {
 
   it("keys the quota off the trusted proxy hop, so a forged header can't buy runs", async () => {
     for (let i = 0; i < rateLimit.LIMITS.RUNS_PER_DAY; i += 1) {
-      const spent = rateLimit.reserveRun("203.0.113.7");
+      const spent = await rateLimit.reserveRun("203.0.113.7");
       if (spent.ok) spent.release();
     }
 
@@ -172,7 +195,7 @@ describe("POST /api/agent — streaming", () => {
       { type: "delta", text: "answer to: hello" }, // trimmed before reaching the pipeline
       { type: "done" },
     ]);
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
   });
 
   it("turns a thrown pipeline into one visitor-safe error frame and still releases", async () => {
@@ -192,7 +215,7 @@ describe("POST /api/agent — streaming", () => {
       area: "agent-route",
       code: "pipeline_failed",
     });
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
     errorLog.mockRestore();
   });
 
@@ -210,7 +233,7 @@ describe("POST /api/agent — streaming", () => {
 
     // A disconnect is not an error the visitor can see — no frame is produced.
     expect(await events(response)).toEqual([]);
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
   });
 });
 
@@ -244,7 +267,7 @@ describe("POST /api/agent — whole-run deadline", () => {
       },
       { type: "done" },
     ]);
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
     errorLog.mockRestore();
   });
 
@@ -266,7 +289,7 @@ describe("POST /api/agent — whole-run deadline", () => {
     // partial output the note has to arrive as a delta.
     expect(frames.map((f) => f.type)).toEqual(["delta", "delta", "done"]);
     expect(frames[1]).toMatchObject({ type: "delta", text: expect.stringMatching(/time limit/i) });
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
     errorLog.mockRestore();
   });
 
@@ -278,6 +301,6 @@ describe("POST /api/agent — whole-run deadline", () => {
 
     const frames = await events(await POST(post({ message: "hello" })));
     expect(frames).toEqual([{ type: "done" }]);
-    expect(slotIsFree()).toBe(true);
+    expect(await slotIsFree()).toBe(true);
   });
 });

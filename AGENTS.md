@@ -24,7 +24,7 @@ sees and the one to keep accurate.
 Then do a self-review pass over the diff — layout against
 `docs/design/mockup.html`, accessibility, secrets, and whether the SSE stream
 still degrades gracefully when a model call fails. `.github/workflows/ci.yml`
-runs the same commands, but it runs them after the push; Railway deploys from
+runs the same commands, but it runs them after the push; Vercel deploys from
 `main` on its own.
 
 Never commit `.env.local` or real API keys.

@@ -1,13 +1,20 @@
 import { createHash, createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { agentConcurrentPerIp, agentGlobalConcurrent, agentGlobalRunsPerDay, agentRunsPerDay, trustedProxyHops } from "./agent-config";
+import { agentConcurrentPerIp, agentGlobalConcurrent, agentGlobalRunsPerDay, agentRunTimeoutMs, agentRunsPerDay, trustedProxyHops } from "./agent-config";
+import { waitUntil } from "@vercel/functions";
+import { KEY_PREFIX, redis } from "./store";
 
 /**
- * Daily usage survives deployments on the Railway volume. Active concurrency
- * slots remain in memory because they represent work owned by this process.
- * Exactly one replica is still required: an attached volume is not a
- * distributed lock or atomic multi-process rate-limit store.
+ * Two backends behind one API:
+ *
+ * - **Upstash Redis** (production on Vercel). Serverless instances share no
+ *   memory, so daily counts AND active-run slots live in Redis, checked and
+ *   incremented by one Lua script so concurrent requests cannot both squeeze
+ *   past a limit. Slots carry a TTL a little past the run cap, so a function
+ *   that dies mid-run cannot leak a slot forever.
+ * - **Local JSON file + process memory** (dev and tests, no Redis credentials).
+ *   Correct for a single long-lived process only.
  */
 
 const RUNS_PER_DAY = agentRunsPerDay();
@@ -42,6 +49,8 @@ const buckets = new Map<string, Entry>();
 let globalActive = 0;
 const dataDirectory = process.env.RATE_LIMIT_DATA_DIR || process.env.X_RADAR_DATA_DIR || path.join(process.cwd(), ".data");
 const usagePath = path.join(dataDirectory, "agent-rate-limits.json");
+/** A slot outlives the longest possible run, then frees itself. */
+const SLOT_TTL_MS = agentRunTimeoutMs() + 60_000;
 
 function hashingSecret() {
   const source = process.env.RATE_LIMIT_HASH_SECRET || process.env.X_RADAR_ADMIN_TOKEN;
@@ -105,13 +114,87 @@ export type RateLimitResult =
 const secondsUntil = (deadline: number, now: number) =>
   Math.max(1, Math.ceil((deadline - now) / 1000));
 
+const MESSAGES = {
+  perIpBusy: "One run at a time, please — let the current one finish first.",
+  daily: `Daily demo limit reached (${RUNS_PER_DAY} runs). This demo runs on free model tiers — try again tomorrow.`,
+  globalBusy: "The demo is busy right now — a few runs are already in flight. Try again in a moment.",
+  globalDaily:
+    "The demo has hit its daily capacity across all visitors — it runs on free model tiers. Try again tomorrow.",
+};
+
 /**
  * Reserves one run. On success the caller MUST call the returned `release` when
  * the stream ends, whichever way it ends. Handing back a bound release instead
  * of exporting `releaseRun(ip)` makes double-release and wrong-key release
  * impossible at the type level rather than by convention at each call site.
  */
-export function reserveRun(ip: string): RateLimitResult {
+export async function reserveRun(ip: string): Promise<RateLimitResult> {
+  const store = redis();
+  return store ? reserveRunInRedis(store, ip) : reserveRunLocally(ip);
+}
+
+/**
+ * Checks run in the same order as the local backend. Returns
+ * `[0, remaining]` on success or `[code, retryAfterMs]` on rejection:
+ * 1 per-IP busy, 2 per-IP daily, 3 global busy, 4 global daily.
+ */
+const RESERVE_SCRIPT = `
+local ipCount = tonumber(redis.call("GET", KEYS[1]) or "0")
+local globalCount = tonumber(redis.call("GET", KEYS[2]) or "0")
+local ipActive = tonumber(redis.call("GET", KEYS[3]) or "0")
+local globalActive = tonumber(redis.call("GET", KEYS[4]) or "0")
+if ipActive >= tonumber(ARGV[3]) then return {1, 0} end
+if ipCount >= tonumber(ARGV[1]) then return {2, redis.call("PTTL", KEYS[1])} end
+if globalActive >= tonumber(ARGV[4]) then return {3, 0} end
+if globalCount >= tonumber(ARGV[2]) then return {4, redis.call("PTTL", KEYS[2])} end
+if redis.call("INCR", KEYS[1]) == 1 then redis.call("PEXPIRE", KEYS[1], ARGV[5]) end
+if redis.call("INCR", KEYS[2]) == 1 then redis.call("PEXPIRE", KEYS[2], ARGV[5]) end
+redis.call("INCR", KEYS[3])
+redis.call("PEXPIRE", KEYS[3], ARGV[6])
+redis.call("INCR", KEYS[4])
+redis.call("PEXPIRE", KEYS[4], ARGV[6])
+return {0, tonumber(ARGV[1]) - ipCount - 1}
+`;
+
+const RELEASE_SCRIPT = `
+for i = 1, #KEYS do
+  if tonumber(redis.call("GET", KEYS[i]) or "0") > 0 then redis.call("DECR", KEYS[i]) end
+end
+return 0
+`;
+
+type RedisClient = NonNullable<ReturnType<typeof redis>>;
+
+async function reserveRunInRedis(store: RedisClient, ip: string): Promise<RateLimitResult> {
+  const key = quotaKey(ip);
+  const prefix = `${KEY_PREFIX}agent:`;
+  const activeKeys = [`${prefix}active:ip:${key}`, `${prefix}active:global`];
+  const [code, value] = (await store.eval(
+    RESERVE_SCRIPT,
+    [`${prefix}count:ip:${key}`, `${prefix}count:global`, ...activeKeys],
+    [RUNS_PER_DAY, GLOBAL_RUNS_PER_DAY, MAX_CONCURRENT_PER_IP, MAX_CONCURRENT_GLOBAL, WINDOW_MS, SLOT_TTL_MS].map(String),
+  )) as [number, number];
+
+  const retryAfter = (ms: number) => Math.max(1, Math.ceil((ms > 0 ? ms : WINDOW_MS) / 1000));
+  if (code === 1) return { ok: false, reason: MESSAGES.perIpBusy, retryAfterSeconds: 30 };
+  if (code === 2) return { ok: false, reason: MESSAGES.daily, retryAfterSeconds: retryAfter(value) };
+  if (code === 3) return { ok: false, reason: MESSAGES.globalBusy, retryAfterSeconds: 30 };
+  if (code === 4) return { ok: false, reason: MESSAGES.globalDaily, retryAfterSeconds: retryAfter(value) };
+
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    // waitUntil keeps a serverless instance alive until the write lands (a
+    // no-op off Vercel). If it still fails, the slot TTL frees the slot.
+    waitUntil(store.eval(RELEASE_SCRIPT, activeKeys, []).catch((error: unknown) => {
+      console.error("[rate-limit] slot release failed", error instanceof Error ? error.name : "Error");
+    }));
+  };
+  return { ok: true, remaining: value, release };
+}
+
+function reserveRunLocally(ip: string): RateLimitResult {
   const now = Date.now();
   sweep(now);
   const key = quotaKey(ip);
@@ -124,33 +207,16 @@ export function reserveRun(ip: string): RateLimitResult {
   const activeEntry = getActiveEntry(key, persistedEntry.resetAt);
 
   if (activeEntry.active >= MAX_CONCURRENT_PER_IP) {
-    return {
-      ok: false,
-      reason: "One run at a time, please — let the current one finish first.",
-      retryAfterSeconds: 30,
-    };
+    return { ok: false, reason: MESSAGES.perIpBusy, retryAfterSeconds: 30 };
   }
   if (persistedEntry.count >= RUNS_PER_DAY) {
-    return {
-      ok: false,
-      reason: `Daily demo limit reached (${RUNS_PER_DAY} runs). This demo runs on free model tiers — try again tomorrow.`,
-      retryAfterSeconds: secondsUntil(persistedEntry.resetAt, now),
-    };
+    return { ok: false, reason: MESSAGES.daily, retryAfterSeconds: secondsUntil(persistedEntry.resetAt, now) };
   }
   if (globalActive >= MAX_CONCURRENT_GLOBAL) {
-    return {
-      ok: false,
-      reason: "The demo is busy right now — a few runs are already in flight. Try again in a moment.",
-      retryAfterSeconds: 30,
-    };
+    return { ok: false, reason: MESSAGES.globalBusy, retryAfterSeconds: 30 };
   }
   if (usage.global.count >= GLOBAL_RUNS_PER_DAY) {
-    return {
-      ok: false,
-      reason:
-        "The demo has hit its daily capacity across all visitors — it runs on free model tiers. Try again tomorrow.",
-      retryAfterSeconds: secondsUntil(usage.global.resetAt, now),
-    };
+    return { ok: false, reason: MESSAGES.globalDaily, retryAfterSeconds: secondsUntil(usage.global.resetAt, now) };
   }
 
   persistedEntry.count += 1;
@@ -174,12 +240,12 @@ export function reserveRun(ip: string): RateLimitResult {
 /**
  * Proxy hops between the public internet and this process.
  *
- * Railway's edge proxy is one hop and *appends* the real client address to any
- * inbound `X-Forwarded-For`, so the rightmost entry is the only one the proxy
- * itself wrote and the only one a visitor cannot forge — everything to its left
- * is visitor-supplied. Reading the leftmost entry (the common mistake) hands the
- * quota key straight to the caller. Raise this only if another trusted proxy or
- * CDN is put in front of Railway.
+ * Vercel's edge is one hop: it sets `X-Forwarded-For` to the real client
+ * address (proxies that append instead, like Railway's, also leave the real
+ * address rightmost). Either way the rightmost entry is the only one a visitor
+ * cannot forge — everything to its left is visitor-supplied. Reading the
+ * leftmost entry (the common mistake) hands the quota key straight to the
+ * caller. Raise this only if another trusted proxy or CDN is put in front.
  */
 const TRUSTED_PROXY_HOPS = trustedProxyHops();
 

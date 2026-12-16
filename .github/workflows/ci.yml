@@ -1,6 +1,6 @@
 name: CI
 
-# Railway auto-deploys every push to main, so these are the only gates between a
+# Vercel auto-deploys every push to main, so these are the only gates between a
 # broken change and production. Keep this list in sync with the commands in
 # README.md § Validation.
 on:

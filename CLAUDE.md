@@ -26,19 +26,19 @@ was built using Claude tools end to end.
   exists, not what to build. Treat them as the contract to preserve.
 - Review: cross-model review pass done; findings implemented, with automated
   tests and CI added (see "Review" and "Validation" below)
-- Deployment: live on Railway at majedali.com
+- Deployment: moving from Railway to Vercel (Hobby, free) + Upstash Redis,
+  Dec 2026 — Railway's trial credits ran out and it has no free always-on plan
 
 Note for other coding agents: `AGENTS.md` is a pointer to this file, not a
 second handoff. Keep it that way — two divergent handoffs is exactly the
 problem it was collapsed to fix.
 
 ## Tech stack (already decided, do not deviate without asking)
-- **Framework:** Next.js (React, TypeScript). Runs as a normal persistent
-  Node server — NOT deployed on Vercel, specifically because Vercel's free
-  tier caps function execution around 60s and would cut off long streamed
-  agent runs mid-demo. Railway runs it as a long-lived process instead, so
-  build it to run via `next build && next start`, not as edge/serverless
-  functions.
+- **Framework:** Next.js (React, TypeScript), hosted on **Vercel Hobby** with
+  Fluid compute. Originally Railway, chosen because older Vercel free limits
+  (~60s) would cut off long streamed agent runs. Vercel Hobby now allows 300s
+  functions, so `/api/agent` sets `maxDuration = 300`, above the 180s run cap.
+  Never lower it below the run cap.
 - **Styling:** Tailwind CSS.
 - **Interactive 3D:** React Three Fiber and Three.js. The Pixels project uses a
   dynamically loaded procedural 3D stage so the main portfolio and agent demo
@@ -50,21 +50,29 @@ problem it was collapsed to fix.
   library; using it doesn't imply Vercel hosting.)
 - **Live transport:** Server-Sent Events (SSE), one-directional
   server→browser. No WebSockets needed.
-- **Rate limiting:** daily usage is persisted on the Railway `/data` volume
-  using keyed hashes rather than raw IP addresses; active concurrency slots
-  remain in memory (`lib/rate-limit.ts`). Safe defaults are 5 runs/day and 1
-  concurrent per IP, with 200 runs/day and 6 concurrent across all visitors —
-  the per-IP key is only as trustworthy as the proxy chain, so the global caps
-  are what actually bound free-tier spend. Every configurable numeric agent
-  control is read through `lib/agent-config.ts`, which supplies a conservative
-  fallback for missing, blank, or invalid values and clamps explicit values to
-  a hard bound.
-  The IP is read from the *rightmost*
-  `X-Forwarded-For` entry (the hop Railway appends); `TRUSTED_PROXY_HOPS`
-  adjusts that if another proxy is ever put in front.
-  **This assumes exactly one Railway instance** — the attached volume and
-  in-process concurrency locks are not a distributed rate limiter. Use Redis
-  or another atomic shared store before scaling horizontally.
+- **Shared state:** serverless instances share no memory or disk, so
+  everything that must persist lives in **Upstash Redis** via `lib/store.ts`
+  (`KV_REST_API_*` from the Vercel integration, or `UPSTASH_REDIS_REST_*`).
+  Without credentials it falls back to JSON files under `.data/` — local dev
+  and tests only. Never reintroduce module-level state as a source of truth.
+- **Rate limiting:** daily counts and active-run slots live in Redis under
+  keyed hashes rather than raw IP addresses (`lib/rate-limit.ts`). One Lua
+  script checks and increments atomically, and slots expire a minute after the
+  run cap so a crashed instance can't leak one. If Redis fails the route fails
+  closed (503). Safe defaults are 5 runs/day and 1 concurrent per IP, with 200
+  runs/day and 6 concurrent across all visitors — the per-IP key is only as
+  trustworthy as the proxy chain, so the global caps are what actually bound
+  free-tier spend. Every configurable numeric agent control is read through
+  `lib/agent-config.ts`, which supplies a conservative fallback for missing,
+  blank, or invalid values and clamps explicit values to a hard bound.
+  The IP is read from the *rightmost* `X-Forwarded-For` entry (Vercel sets
+  it to the real client); `TRUSTED_PROXY_HOPS` adjusts that if another proxy
+  is ever put in front.
+- **Radar scheduling:** no in-process timers on Vercel (`instrumentation.ts`
+  skips them when `VERCEL` is set). `vercel.json` runs
+  `/api/conversation-radar/cron` daily, authenticated by `CRON_SECRET`; it
+  scans only when the 10-day cadence has elapsed. The snapshot is written with
+  a Redis TTL that ends at the content retention limit.
 - **Run budget:** each model call defaults to a 60s cap and the whole run to a
   180s cap. Timeouts, researcher fan-out, input size, output-token budgets,
   daily quotas, concurrency, and trusted proxy depth are server-configurable
@@ -74,7 +82,7 @@ problem it was collapsed to fix.
   via `next/font/local`. Not `next/font/google`: that fetches from Google at
   build time, so a restricted CI runner or a Fonts outage fails the build before
   app code compiles. Keep it local.
-- **Node:** pinned by `.nvmrc` (22, the LTS CI and Railway use). `engines` in
+- **Node:** pinned by `.nvmrc` (22, the LTS CI uses; set Vercel to 22.x too). `engines` in
   `package.json` is the compatibility floor, not the pin.
 - **No database, no auth, no payments** — out of scope for v1, see
   `docs/requirements.md`.
@@ -194,7 +202,7 @@ API keys needed as env vars: `GEMINI_API_KEY` (or `GOOGLE_GENERATIVE_AI_API_KEY`
 per the AI SDK's expected var name) and `GROQ_API_KEY`. Get both from
 Google AI Studio and console.groq.com (free tier, no card needed). Put
 placeholders in `.env.example`, real keys go in `.env.local` (gitignored)
-and later in Railway's environment variable settings — never commit real keys.
+and later in Vercel's environment variable settings — never commit real keys.
 
 ## Validation (run all of these before every push)
 ```
@@ -210,7 +218,7 @@ default environment; component and hook specs opt into jsdom with a
 Gemini or Groq APIs. Every behavioural change needs a test.
 
 `.github/workflows/ci.yml` runs the same four commands plus `npm audit` on
-pushes and PRs. It runs *after* the push, and Railway deploys from `main` on its
+pushes and PRs. It runs *after* the push, and Vercel deploys from `main` on its
 own, so the local run is still the real gate.
 
 ## Review step (required before every push)
@@ -234,31 +242,24 @@ account). Suggested repo name: `portfolio`. Steps:
    and add it as a remote).
 4. Commit with a clear message, push to `main`.
 
-## Deployment — Railway
-User is creating a Railway account. Once available:
-1. `railway login` (opens browser auth) or connect the GitHub repo directly
-   from the Railway dashboard (Railway → New Project → Deploy from GitHub
-   repo → select `alimajed-dev/portfolio`) — the dashboard route is simplest
-   and gives auto-deploy on every push to `main`.
-2. Set env vars in Railway's project settings: `GEMINI_API_KEY`, `GROQ_API_KEY`.
-3. Railway auto-detects Next.js; confirm start command is `next start` (not
-   an edge/serverless build).
-4. Once deployed, note the generated `*.up.railway.app` URL — needed for
-   the domain step below.
+## Deployment — Vercel
+1. Vercel → Add New → Project → import `alimajed-dev/portfolio`. Framework is
+   auto-detected; build command is `npm run build`. Set Node to 22.x.
+2. Vercel → Storage (or Marketplace) → add **Upstash Redis** (free) and connect
+   it to the project; this sets `KV_REST_API_URL`/`KV_REST_API_TOKEN`.
+3. Environment variables: `GEMINI_API_KEY`, `GROQ_API_KEY`,
+   `RATE_LIMIT_HASH_SECRET`, plus the Radar's `X_BEARER_TOKEN`,
+   `X_RADAR_ADMIN_TOKEN`, `CRON_SECRET` and any `AGENT_*`/`X_*` overrides
+   (see `.env.example`). Leave `*_DATA_DIR` unset.
+4. Pushes to `main` auto-deploy.
 
 ## Domain — majedali.com (bought on Namecheap)
-Cannot be automated without the user's Namecheap login — walk them through
-it (or do it live with them via screen share if using Claude in Chrome with
-their session):
-1. In Railway: project → Settings → Networking → Custom Domain → add
-   `majedali.com` (and `www.majedali.com` if wanted). Railway will show the
-   exact DNS record(s) to add (typically a CNAME for `www` pointing to the
-   Railway-provided target, and either an A record or ALIAS/ANAME for the
-   root domain — Railway's UI gives the precise values, use those exactly,
-   don't guess).
-2. In Namecheap: Domain List → majedali.com → Manage → Advanced DNS → add
-   the record(s) Railway specified.
-3. DNS propagation can take up to ~24h but is often much faster.
+Cannot be automated without the user's Namecheap login.
+1. Vercel → Project → Settings → Domains → add `majedali.com` and
+   `www.majedali.com`. Vercel shows the exact DNS records; use those exactly.
+2. Namecheap: Domain List → majedali.com → Manage → Advanced DNS → replace the
+   old Railway records with the ones Vercel shows.
+3. Once Vercel serves the domain, delete both Railway projects.
 
 ## Avatar image
 User will supply a real photo to replace the "AM" initials avatar in the

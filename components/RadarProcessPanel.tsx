@@ -37,8 +37,8 @@ const RANKING_STEPS = [
   },
   {
     phase: "Expire",
-    tool: "Railway volume",
-    description: "Caches only the latest qualifying snapshot, scan counters, and a content-free last-scan timestamp. An independent timer removes X Content within 24 hours at the absolute latest, while that timestamp preserves the 10-day scan cadence after expiry.",
+    tool: "Upstash Redis",
+    description: "Caches only the latest qualifying snapshot, scan counters, and a content-free last-scan timestamp. The snapshot is stored with an expiry, so the database itself deletes X Content within 24 hours at the absolute latest. A daily Vercel Cron check reads that timestamp and starts a scan only once the 10-day cadence has elapsed.",
     why: "Short retention minimizes stored X Content and bounds how long a deletion, protection change, suspension, withholding, or edit could remain visible between official API refreshes.",
   },
   {

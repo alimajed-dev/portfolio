@@ -42,7 +42,7 @@ grid; all items open their original source in a new tab.
 
 ## Build & Ops
 - Code pushed to GitHub after an automated review-agent pass.
-- Deployed on Railway (avoids serverless timeout risk during long streamed agent runs).
+- Deployed on Vercel Hobby (moved from Railway in Dec 2026 to stay free; Fluid compute allows 300s functions, above the 180s run cap, and shared state lives in Upstash Redis).
 - Claude handles requirements, design, build, review, and deployment end to end; user reviews at checkpoints.
 
 ## Out of Scope (v1)

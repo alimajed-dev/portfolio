@@ -17,7 +17,7 @@ describe("RadarProcessPanel", () => {
     expect(screen.getByText(/Only the six best qualifying conversations/i)).toBeTruthy();
     expect(screen.getByText(/Skip results are withheld/i)).toBeTruthy();
     expect(screen.getByText(/full unmodified post text/i)).toBeTruthy();
-    expect(screen.getByText(/removes X Content within 24 hours/i)).toBeTruthy();
+    expect(screen.getByText(/deletes X Content within 24 hours/i)).toBeTruthy();
     expect(screen.getByText(/one-way hash/i)).toBeTruthy();
     expect(screen.getByText("Opportunity Score weights")).toBeTruthy();
     for (const label of ["Personal fit", "Conversation opening", "Reply momentum", "Reply density", "Brevity", "View reach"]) expect(screen.getByText(label)).toBeTruthy();

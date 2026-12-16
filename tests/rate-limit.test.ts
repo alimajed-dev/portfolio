@@ -40,8 +40,8 @@ afterEach(() => {
 describe("clientIp", () => {
   it("reads the rightmost X-Forwarded-For entry, which is the one the trusted proxy appended", async () => {
     const { clientIp } = await freshModule();
-    // A visitor prepending a forged address must not change the key: Railway's
-    // edge proxy appends the real address to whatever arrived.
+    // A visitor prepending a forged address must not change the key: a proxy that
+    // appends leaves the real address rightmost, and Vercel overwrites the header.
     expect(clientIp(headers({ "x-forwarded-for": "9.9.9.9, 203.0.113.7" }))).toBe("203.0.113.7");
     expect(clientIp(headers({ "x-forwarded-for": "203.0.113.7" }))).toBe("203.0.113.7");
   });
@@ -103,8 +103,8 @@ describe("reserveRun", () => {
     mod = await freshModule();
   });
 
-  const reserveAndRelease = (ip: string) => {
-    const result = mod.reserveRun(ip);
+  const reserveAndRelease = async (ip: string) => {
+    const result = await mod.reserveRun(ip);
     if (result.ok) result.release();
     return result;
   };
@@ -125,14 +125,14 @@ describe("reserveRun", () => {
     });
   });
 
-  it("allows the daily quota and rejects the run after it", () => {
+  it("allows the daily quota and rejects the run after it", async () => {
     for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) {
-      const result = reserveAndRelease("1.1.1.1");
+      const result = await reserveAndRelease("1.1.1.1");
       expect(result.ok, `run ${i + 1}`).toBe(true);
       if (result.ok) expect(result.remaining).toBe(mod.LIMITS.RUNS_PER_DAY - (i + 1));
     }
 
-    const denied = reserveAndRelease("1.1.1.1");
+    const denied = await reserveAndRelease("1.1.1.1");
     expect(denied.ok).toBe(false);
     if (!denied.ok) {
       expect(denied.reason).toMatch(/daily demo limit/i);
@@ -140,30 +140,30 @@ describe("reserveRun", () => {
     }
   });
 
-  it("keys quota per IP", () => {
-    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) reserveAndRelease("1.1.1.1");
-    expect(reserveAndRelease("2.2.2.2").ok).toBe(true);
+  it("keys quota per IP", async () => {
+    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) await reserveAndRelease("1.1.1.1");
+    expect((await reserveAndRelease("2.2.2.2")).ok).toBe(true);
   });
 
-  it("allows only one concurrent run per IP", () => {
-    const first = mod.reserveRun("1.1.1.1");
+  it("allows only one concurrent run per IP", async () => {
+    const first = await mod.reserveRun("1.1.1.1");
     expect(first.ok).toBe(true);
 
-    const second = mod.reserveRun("1.1.1.1");
+    const second = await mod.reserveRun("1.1.1.1");
     expect(second.ok).toBe(false);
     if (!second.ok) expect(second.reason).toMatch(/one run at a time/i);
 
     if (first.ok) first.release();
-    expect(mod.reserveRun("1.1.1.1").ok).toBe(true);
+    expect((await mod.reserveRun("1.1.1.1")).ok).toBe(true);
   });
 
-  it("does not refund quota on release — only the concurrency slot", () => {
-    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) reserveAndRelease("1.1.1.1");
-    expect(mod.reserveRun("1.1.1.1").ok).toBe(false);
+  it("does not refund quota on release — only the concurrency slot", async () => {
+    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) await reserveAndRelease("1.1.1.1");
+    expect((await mod.reserveRun("1.1.1.1")).ok).toBe(false);
   });
 
-  it("is idempotent on release, so a double release cannot inflate capacity", () => {
-    const first = mod.reserveRun("1.1.1.1");
+  it("is idempotent on release, so a double release cannot inflate capacity", async () => {
+    const first = await mod.reserveRun("1.1.1.1");
     expect(first.ok).toBe(true);
     if (!first.ok) return;
 
@@ -172,53 +172,53 @@ describe("reserveRun", () => {
     first.release();
 
     // Exactly one concurrency slot came back: a second run starts, a third does not.
-    const second = mod.reserveRun("1.1.1.1");
+    const second = await mod.reserveRun("1.1.1.1");
     expect(second.ok).toBe(true);
-    expect(mod.reserveRun("1.1.1.1").ok).toBe(false);
+    expect((await mod.reserveRun("1.1.1.1")).ok).toBe(false);
     if (second.ok) second.release();
   });
 
-  it("caps concurrent runs across all visitors, even from distinct IPs", () => {
+  it("caps concurrent runs across all visitors, even from distinct IPs", async () => {
     const held = [];
     for (let i = 0; i < mod.LIMITS.MAX_CONCURRENT_GLOBAL; i += 1) {
-      const result = mod.reserveRun(`10.0.0.${i}`);
+      const result = await mod.reserveRun(`10.0.0.${i}`);
       expect(result.ok, `global slot ${i + 1}`).toBe(true);
       if (result.ok) held.push(result);
     }
 
-    const denied = mod.reserveRun("10.0.1.1");
+    const denied = await mod.reserveRun("10.0.1.1");
     expect(denied.ok).toBe(false);
     if (!denied.ok) expect(denied.reason).toMatch(/busy right now/i);
 
     held[0].release();
-    expect(mod.reserveRun("10.0.1.1").ok).toBe(true);
+    expect((await mod.reserveRun("10.0.1.1")).ok).toBe(true);
   });
 
   // This is the ceiling that survives forged per-IP keys: rotating addresses
   // still cannot spend more than the whole-site daily budget.
-  it("caps total daily runs across all visitors", () => {
+  it("caps total daily runs across all visitors", async () => {
     let allowed = 0;
     for (let i = 0; i < mod.LIMITS.GLOBAL_RUNS_PER_DAY + 20; i += 1) {
       // A fresh IP every few runs, so the per-IP cap is never what stops us.
-      const result = reserveAndRelease(`10.${Math.floor(i / 4)}.${i % 4}.1`);
+      const result = await reserveAndRelease(`10.${Math.floor(i / 4)}.${i % 4}.1`);
       if (result.ok) allowed += 1;
     }
     expect(allowed).toBe(mod.LIMITS.GLOBAL_RUNS_PER_DAY);
 
-    const denied = mod.reserveRun("10.99.99.99");
+    const denied = await mod.reserveRun("10.99.99.99");
     expect(denied.ok).toBe(false);
     if (!denied.ok) expect(denied.reason).toMatch(/daily capacity/i);
   });
 
-  it("reopens both the per-IP and global budgets once the window rolls over", () => {
+  it("reopens both the per-IP and global budgets once the window rolls over", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
 
-    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) reserveAndRelease("1.1.1.1");
-    expect(mod.reserveRun("1.1.1.1").ok).toBe(false);
+    for (let i = 0; i < mod.LIMITS.RUNS_PER_DAY; i += 1) await reserveAndRelease("1.1.1.1");
+    expect((await mod.reserveRun("1.1.1.1")).ok).toBe(false);
 
     vi.setSystemTime(new Date("2026-01-02T00:00:01Z"));
-    const afterReset = mod.reserveRun("1.1.1.1");
+    const afterReset = await mod.reserveRun("1.1.1.1");
     expect(afterReset.ok).toBe(true);
     if (afterReset.ok) expect(afterReset.remaining).toBe(mod.LIMITS.RUNS_PER_DAY - 1);
   });
@@ -231,7 +231,7 @@ describe("reserveRun", () => {
     };
     const firstModule = await freshModule(env);
     for (let i = 0; i < firstModule.LIMITS.RUNS_PER_DAY; i += 1) {
-      const result = firstModule.reserveRun("203.0.113.7");
+      const result = await firstModule.reserveRun("203.0.113.7");
       expect(result.ok).toBe(true);
       if (result.ok) result.release();
     }
@@ -240,6 +240,6 @@ describe("reserveRun", () => {
     expect(persisted).not.toContain("203.0.113.7");
 
     const reloadedModule = await freshModule(env);
-    expect(reloadedModule.reserveRun("203.0.113.7").ok).toBe(false);
+    expect((await reloadedModule.reserveRun("203.0.113.7")).ok).toBe(false);
   });
 });

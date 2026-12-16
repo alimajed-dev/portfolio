@@ -5,6 +5,7 @@ import { forceRefreshRadar, getNextRefreshAt } from "@/lib/x-radar/service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const headers = { "Cache-Control": "no-store" };
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
 
   try {
     const snapshot = await forceRefreshRadar(request.signal);
-    return Response.json({ ...snapshot, nextRefreshAt: getNextRefreshAt(), manualRefresh: { enabled: true, ...(await getRadarUsage()) } }, { headers });
+    return Response.json({ ...snapshot, nextRefreshAt: await getNextRefreshAt(), manualRefresh: { enabled: true, ...(await getRadarUsage()) } }, { headers });
   } catch (error) {
     const message = error instanceof Error && error.message.includes("limit reached") ? error.message : "The manual scan failed. No additional retry was started.";
     return Response.json({ error: message, manualRefresh: { enabled: true, ...(await getRadarUsage()) } }, { status: message.includes("limit reached") ? 429 : 502, headers });

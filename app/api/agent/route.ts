@@ -8,10 +8,12 @@ import { runPipeline } from "@/lib/orchestrator";
 import { clientIp, reserveRun } from "@/lib/rate-limit";
 
 /**
- * Long-lived Node process (Railway), not an edge/serverless function — a full
- * agent run streams for longer than serverless platforms allow.
+ * Node runtime, not edge. A full run is capped at 180s (`agentRunTimeoutMs`),
+ * so the function limit sits above it: Vercel's Hobby plan allows up to 300s
+ * with Fluid compute. Lowering this below the run cap would cut streams off.
  */
 export const runtime = "nodejs";
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 /**
@@ -72,7 +74,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const limit = reserveRun(clientIp(request.headers));
+  let limit: Awaited<ReturnType<typeof reserveRun>>;
+  try {
+    limit = await reserveRun(clientIp(request.headers));
+  } catch (error) {
+    // Fail closed: if usage can't be counted, no paid model call starts.
+    captureOperationalError(error, { area: "agent-route", code: "rate_limit_store_failed" });
+    return errorStream("The demo can't start a run right now. Please try again in a few minutes.", 503);
+  }
   if (!limit.ok) {
     return errorStream(limit.reason, 429, {
       "Retry-After": String(limit.retryAfterSeconds),

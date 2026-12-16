@@ -286,7 +286,7 @@ export const PROCESS_STEPS: ProcessStep[] = [
     phase: "Deployment",
     tool: "Claude",
     model: "Sonnet 5",
-    description: "Deployed through GitHub and Railway and connected the domain.",
+    description: "Deployed through GitHub and Vercel and connected the domain.",
     why: "I used Claude Sonnet 5 to guide the deployment, environment configuration, usage limits, and DNS setup.",
   },
 ];
@@ -311,22 +311,22 @@ export const TECH_STACK: TechStackItem[] = [
   },
   {
     area: "Usage controls",
-    tools: "Railway volume, keyed IP hashes, bounded server settings",
-    why: "Persists daily limits across deployments without storing raw visitor IP addresses, while conservative fallbacks and hard bounds protect every configurable run, concurrency, timeout, fan-out, input, and output budget.",
+    tools: "Upstash Redis, keyed IP hashes, bounded server settings",
+    why: "Enforces daily and concurrency limits atomically across serverless instances without storing raw visitor IP addresses, while conservative fallbacks and hard bounds protect every configurable run, concurrency, timeout, fan-out, input, and output budget.",
   },
   {
     area: "Deployment",
-    tools: "Railway, Namecheap",
-    why: "Keeps the long-running Node service online and connects it to the custom domain.",
+    tools: "Vercel, Namecheap",
+    why: "Runs the site and its streaming API routes on Vercel's free tier and connects it to the custom domain.",
   },
   {
     area: "Version control",
     tools: "Git, GitHub",
-    why: "Tracks every change, runs CI checks, and provides the source Railway deploys.",
+    why: "Tracks every change, runs CI checks, and provides the source Vercel deploys.",
   },
   {
     area: "Logging & monitoring",
-    tools: "Better Stack, Railway logs, Google Analytics",
+    tools: "Better Stack, Vercel logs, Google Analytics",
     why: "Tracks application errors, server health, deployments, and page visits.",
   },
 ];

@@ -89,8 +89,33 @@ declare global {
   var __xRadarNextRefreshAt: string | undefined;
 }
 
-export function getNextRefreshAt() {
-  return globalThis.__xRadarNextRefreshAt;
+/**
+ * When the next automatic scan is due. The in-process timer knows exactly; on
+ * Vercel there is no timer, so it is derived from the persisted cadence anchor
+ * (the daily cron then picks it up within a day of that time).
+ */
+export async function getNextRefreshAt(): Promise<string | undefined> {
+  if (globalThis.__xRadarNextRefreshAt) return globalThis.__xRadarNextRefreshAt;
+  const lastSuccessfulScanAt = await readLastSuccessfulScanAt();
+  if (!lastSuccessfulScanAt) return undefined;
+  return new Date(new Date(lastSuccessfulScanAt).getTime() + intervalMs()).toISOString();
+}
+
+export type ScheduledScanResult = "scanned" | "not_due" | "not_configured";
+
+/**
+ * One tick of the serverless scheduler (Vercel Cron, daily). Purges expired X
+ * Content, then scans only if the owner-selected interval has elapsed since
+ * the last successful scan — the same cadence the in-process timer keeps.
+ */
+export async function runScheduledRadarScan(signal?: AbortSignal): Promise<ScheduledScanResult> {
+  await getSnapshot();
+  if (!process.env.X_BEARER_TOKEN) return "not_configured";
+  const lastSuccessfulScanAt = await readLastSuccessfulScanAt();
+  const elapsed = lastSuccessfulScanAt ? Date.now() - new Date(lastSuccessfulScanAt).getTime() : Number.POSITIVE_INFINITY;
+  if (elapsed < intervalMs()) return "not_due";
+  await refreshRadar(signal, "scheduled");
+  return "scanned";
 }
 
 function intervalMs() {
@@ -124,7 +149,9 @@ function scheduleAfter(delay: number) {
 
 export async function forceRefreshRadar(signal?: AbortSignal) {
   const snapshot = await refreshRadar(signal, "manual");
-  scheduleAfter(intervalMs());
+  // On Vercel a warm instance could fire this timer and spend X quota twice;
+  // the cron reads the cadence anchor the scan just wrote instead.
+  if (!process.env.VERCEL) scheduleAfter(intervalMs());
   return snapshot;
 }
 

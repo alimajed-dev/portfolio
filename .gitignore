@@ -44,5 +44,5 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# Runtime cache for X Engagement Radar (Railway volume can persist this later)
+# Local-only file store (production uses Upstash Redis; see lib/store.ts)
 /.data/

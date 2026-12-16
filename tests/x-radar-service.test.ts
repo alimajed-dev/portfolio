@@ -13,7 +13,7 @@ vi.mock("@/lib/x-radar/x-client", () => client);
 vi.mock("@/lib/x-radar/analysis", () => analysis);
 vi.mock("@/lib/monitoring", () => monitoring);
 
-import { contentMaxAgeHours, getSnapshot, refreshIntervalHours, refreshRadar } from "@/lib/x-radar/service";
+import { contentMaxAgeHours, getNextRefreshAt, getSnapshot, refreshIntervalHours, refreshRadar, runScheduledRadarScan } from "@/lib/x-radar/service";
 import type { RankedPost, XPost } from "@/lib/x-radar/types";
 
 const candidate: XPost = {
@@ -103,5 +103,40 @@ describe("Radar scan lifecycle", () => {
     expect(snapshot.warning).toMatch(/quality gates/i);
     expect(monitoring.captureRadarScan).toHaveBeenCalledWith(expect.objectContaining({ returnedCount: 0, displayedCount: 0 }));
     expect(monitoring.captureOperationalError).not.toHaveBeenCalled();
+  });
+});
+
+describe("serverless scheduler tick", () => {
+  beforeEach(() => {
+    vi.stubEnv("X_BEARER_TOKEN", "token");
+    vi.stubEnv("X_REFRESH_INTERVAL_HOURS", "240");
+  });
+
+  it("does nothing but purge when X is not configured", async () => {
+    vi.stubEnv("X_BEARER_TOKEN", "");
+    await expect(runScheduledRadarScan()).resolves.toBe("not_configured");
+    expect(client.searchRecentPosts).not.toHaveBeenCalled();
+  });
+
+  it("waits for the owner-selected interval since the last successful scan", async () => {
+    cache.readLastSuccessfulScanAt.mockResolvedValue(new Date(Date.now() - 239 * 3_600_000).toISOString());
+    await expect(runScheduledRadarScan()).resolves.toBe("not_due");
+    expect(cache.reserveMonthlyRequest).not.toHaveBeenCalled();
+  });
+
+  it("runs a scheduled scan once the interval has elapsed, or when none ever ran", async () => {
+    cache.readLastSuccessfulScanAt.mockResolvedValue(new Date(Date.now() - 241 * 3_600_000).toISOString());
+    await expect(runScheduledRadarScan()).resolves.toBe("scanned");
+    expect(cache.reserveMonthlyRequest).toHaveBeenCalledWith("scheduled");
+
+    cache.readLastSuccessfulScanAt.mockResolvedValue(null);
+    await expect(runScheduledRadarScan()).resolves.toBe("scanned");
+  });
+
+  it("derives the next refresh time from the persisted cadence anchor", async () => {
+    cache.readLastSuccessfulScanAt.mockResolvedValue("2026-08-19T09:00:00.000Z");
+    await expect(getNextRefreshAt()).resolves.toBe("2026-08-29T09:00:00.000Z");
+    cache.readLastSuccessfulScanAt.mockResolvedValue(null);
+    await expect(getNextRefreshAt()).resolves.toBeUndefined();
   });
 });

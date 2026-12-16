@@ -17,12 +17,14 @@ Live: [majedali.com](https://majedali.com)
 | Icons | `lucide-react` (brand marks inlined — lucide v1 dropped them) |
 | Font | Archivo, self-hosted via `next/font/local` |
 | Tests | Vitest + React Testing Library, all provider calls mocked |
-| Hosting | Railway (single instance) |
+| Hosting | Vercel (Hobby, Fluid compute) + Upstash Redis |
 
-No database, no auth, no payments. Daily rate-limit usage is stored on the
-Railway volume under keyed hashes rather than raw IP addresses; active-request
-slots remain in process memory. The persistent Node process also avoids a
-short serverless execution ceiling cutting off streamed agent runs.
+No relational database, no auth, no payments. Rate-limit counters and active
+run slots live in Upstash Redis under keyed hashes rather than raw IP
+addresses, so limits hold across serverless instances. `/api/agent` sets
+`maxDuration = 300`, above the 180-second run cap, so Vercel never cuts off a
+streamed run. Without Redis credentials (local dev, tests) `lib/store.ts` falls
+back to JSON files under `.data/`.
 
 The font is checked in rather than fetched from Google at build time: a build
 that reaches the network before it compiles any app code fails behind a proxy or
@@ -95,12 +97,12 @@ Input is open — no topic restriction. `lib/content-filter.ts` blocks only
 clearly abusive requests. `lib/rate-limit.ts` caps each visitor at 5 runs per
 day with one concurrent run, and all visitors together at 200 runs per day with
 6 concurrent. The per-visitor key is the *rightmost* `X-Forwarded-For` entry —
-the hop Railway's proxy appends, and the only one a caller can't forge — so the
-global ceilings are what bound spend if someone rotates addresses anyway. Both
-daily counters survive deployments on `/data`; raw IP addresses are never
-written there. Active concurrency locks remain in memory, so **the service must
-run as a single instance**. Redis or another atomic shared store is required
-before adding replicas.
+the one Vercel's edge sets, and the only one a caller can't forge — so the
+global ceilings are what bound spend if someone rotates addresses anyway. All
+checks and increments run in one Redis Lua script, so concurrent requests on
+different instances cannot both slip past a limit. Run slots expire a minute
+after the run cap, so a crashed instance cannot leak one. Raw IP addresses are
+never sent to Redis. If Redis is unreachable the route fails closed with a 503.
 
 ## Validation
 
@@ -146,14 +148,22 @@ initials on its own if the file is missing.
 
 ## Deployment
 
-Railway builds with `next build` and serves with `next start`, binding the
-`PORT` it injects. It reads the Node major from `.nvmrc`, so local, CI and
-production agree. Set `GEMINI_API_KEY` and `GROQ_API_KEY` in the project's
-variables. Pushes to `main` auto-deploy, so treat CI as reporting rather than
-gating and run the validation set before pushing.
+Vercel (Hobby plan) builds with `npm run build`. Pushes to `main` auto-deploy,
+so treat CI as reporting rather than gating and run the validation set before
+pushing. Set Node to 22.x in the project settings to match `.nvmrc`.
 
-Keep the service at **one instance**: the rate limiter's counters are per
-process.
+Required in Vercel → Project → Settings → Environment Variables:
+`GEMINI_API_KEY`, `GROQ_API_KEY`, `RATE_LIMIT_HASH_SECRET`, and the Redis
+credentials (`KV_REST_API_URL`/`KV_REST_API_TOKEN` are added automatically by
+the Upstash integration; `UPSTASH_REDIS_REST_*` also work). For the Radar also
+set `X_BEARER_TOKEN`, `X_RADAR_ADMIN_TOKEN` and `CRON_SECRET`.
+
+The Radar has no in-process timer on Vercel. `vercel.json` runs
+`/api/conversation-radar/cron` once a day (Hobby allows daily crons); it purges
+expired content and scans only when the 10-day cadence has elapsed. The Radar
+snapshot is written with a Redis TTL ending at the retention limit.
+`RATE_LIMIT_DATA_DIR` and `X_RADAR_DATA_DIR` are only for the local file
+fallback.
 
 `next.config.ts` sets baseline security headers (`nosniff`, `Referrer-Policy`,
 frame denial, `Permissions-Policy`, HSTS) on every route. A full `script-src`
