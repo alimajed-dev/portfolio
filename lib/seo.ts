@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { OWNER, PROJECTS, SOCIAL_LINKS, projectHref } from "@/lib/site";
+import { FEATURED_PROJECT, OWNER, SOCIAL_LINKS } from "@/lib/site";
 
 export const SITE_URL = "https://majedali.com";
 export const SITE_NAME = OWNER.name;
@@ -130,45 +130,17 @@ export function buildHomeJsonLd() {
           "Production software delivery",
         ],
       },
-      ...PROJECTS.map((project) => {
-        const url = project.externalUrl
-          ? projectHref(project)
-          : `${SITE_URL}${projectHref(project)}`;
-        return {
-          "@type": "SoftwareApplication",
-          "@id": `${url}#application`,
-          name: project.name,
-          url,
-          description: project.cardBody,
-          applicationCategory: "DeveloperApplication",
-          operatingSystem: "Web",
-          author: { "@id": personId },
-          isPartOf: { "@id": websiteId },
-        };
-      }),
+      {
+        "@type": "SoftwareApplication",
+        "@id": `${FEATURED_PROJECT.href}#application`,
+        name: FEATURED_PROJECT.name,
+        url: FEATURED_PROJECT.href,
+        description: FEATURED_PROJECT.summary,
+        applicationCategory: "GameApplication",
+        operatingSystem: "Web",
+        author: { "@id": personId },
+      },
     ],
-  };
-}
-
-export function buildProjectJsonLd(project: (typeof PROJECTS)[number]) {
-  const url = project.externalUrl
-    ? projectHref(project)
-    : `${SITE_URL}${projectHref(project)}`;
-  return {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "@id": `${url}#application`,
-    name: project.name,
-    url,
-    description: project.cardBody,
-    applicationCategory: "DeveloperApplication",
-    operatingSystem: "Web",
-    author: {
-      "@type": "Person",
-      "@id": personId,
-      name: OWNER.name,
-      url: `${SITE_URL}/`,
-    },
   };
 }
 

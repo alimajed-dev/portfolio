@@ -1,55 +1,41 @@
 import { HOME_DESCRIPTION, SITE_URL } from "@/lib/seo";
-import {
-  OWNER,
-  PROJECTS,
-  SKILLS,
-  SOCIAL_LINKS,
-  WRITING_MEDIA,
-  projectHref,
-} from "@/lib/site";
+import { ARTICLES, FEATURED_PROJECT, OWNER, SOCIAL_LINKS, YOUTUBE_CHANNEL_URL } from "@/lib/site";
 
 export function buildLlmsText() {
-  const expertise = SKILLS.map((skill) => `- ${skill.eyebrow}: ${skill.body}`).join("\n");
-  const projects = PROJECTS.map(
-    (project) => {
-      const href = project.externalUrl
-        ? projectHref(project)
-        : `${SITE_URL}${projectHref(project)}`;
-      return `- [${project.name}](${href}): ${project.cardBody}`;
-    },
-  ).join("\n");
-  const profiles = SOCIAL_LINKS.filter((link) => link.href.startsWith("https://"))
-    .map((link) => `- [${link.id}](${link.href})`)
-    .join("\n");
-  const writingMedia = WRITING_MEDIA.map(
-    (item) => `- [${item.title}](${item.href}): ${item.summary}`,
-  ).join("\n");
+  const profiles = SOCIAL_LINKS.map((link) => `- [${link.label}](${link.href})`).join("\n");
+  const articles = ARTICLES.map((item) => `- [${item.title}](${item.href}): ${item.summary}`).join(
+    "\n",
+  );
 
   return `# ${OWNER.name}
 
-> Official portfolio of Ali Majed, a full-stack software engineer and solutions architect focused on practical AI systems and production web applications.
+> Official site of Ali Majed, a full-stack software engineer and solutions architect who builds practical AI systems and makes videos in Arabic that help people understand and use AI.
 
 ## About
 
 ${HOME_DESCRIPTION}
 
-## Expertise
+${OWNER.bio}
 
-${expertise}
+## Pages
 
-## Public pages
+- [Home](${SITE_URL}/): About Ali, latest videos, projects, writing and contact details.
 
-- [Home](${SITE_URL}/): Biography, expertise, and selected projects.
-- [Contact](${SITE_URL}/contact): Official contact details and social profiles.
-- [Writing & Media](${SITE_URL}/writing): Articles and videos about AI, software delivery, and software engineering.
-${projects}
+## Videos
 
-## Writing & media
+- [YouTube channel](${YOUTUBE_CHANNEL_URL}): Videos about AI for developers, with the latest shown at ${SITE_URL}/.
 
-${writingMedia}
+## Writing
 
-## Verified profiles
+${articles}
 
+## Project
+
+- [${FEATURED_PROJECT.name}](${FEATURED_PROJECT.href}): ${FEATURED_PROJECT.summary}
+
+## Contact
+
+- Email: ${OWNER.email}
 ${profiles}
 `;
 }

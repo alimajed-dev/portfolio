@@ -58,6 +58,12 @@ const nextConfig: NextConfig = {
         destination: `https://${CANONICAL_HOST}/:path*`,
         permanent: true,
       },
+      // The site is one page now; older pages land on their section.
+      { source: "/projects/:path*", destination: "/#projects", permanent: true },
+      { source: "/writing", destination: "/#writing", permanent: true },
+      { source: "/contact", destination: "/#contact", permanent: true },
+      { source: "/videos", destination: "/#videos", permanent: true },
+      { source: "/privacy", destination: "/", permanent: true },
     ];
   },
   async headers() {

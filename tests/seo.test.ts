@@ -4,38 +4,28 @@ import sitemap from "@/app/sitemap";
 import { buildLlmsText } from "@/lib/llms";
 import {
   buildHomeJsonLd,
-  buildProjectJsonLd,
   createPageMetadata,
   HOME_DESCRIPTION,
   HOME_TITLE,
   serializeJsonLd,
   SITE_URL,
 } from "@/lib/seo";
-import { OWNER, PROJECTS, SOCIAL_LINKS, projectHref } from "@/lib/site";
+import { FEATURED_PROJECT, OWNER, SOCIAL_LINKS, YOUTUBE_CHANNEL_URL } from "@/lib/site";
 
 describe("SEO discovery", () => {
   it("publishes every public HTML route once in the sitemap", () => {
     const urls = sitemap().map((entry) => entry.url);
 
-    expect(urls).toEqual([
-      `${SITE_URL}/`,
-      `${SITE_URL}/contact`,
-      `${SITE_URL}/writing`,
-      `${SITE_URL}/privacy`,
-      ...PROJECTS.filter((project) => !project.externalUrl).map(
-        (project) => `${SITE_URL}${projectHref(project)}`,
-      ),
-    ]);
+    expect(urls).toEqual([`${SITE_URL}/`]);
     expect(new Set(urls).size).toBe(urls.length);
   });
 
-  it("allows public crawling, protects the agent API, and advertises the sitemap", () => {
+  it("allows public crawling and advertises the sitemap", () => {
     const policy = robots();
 
     expect(policy.rules).toEqual({
       userAgent: "*",
       allow: "/",
-      disallow: "/api/",
     });
     expect(policy.sitemap).toBe(`${SITE_URL}/sitemap.xml`);
     expect(policy.host).toBe(SITE_URL);
@@ -63,7 +53,7 @@ describe("SEO discovery", () => {
 });
 
 describe("machine-readable identity", () => {
-  it("connects Ali Majed, his website, public profiles, and projects", () => {
+  it("connects Ali Majed, his website, public profiles, and Meen Dod Meen", () => {
     const graph = buildHomeJsonLd()["@graph"];
     const person = graph.find((node) => node["@type"] === "Person");
     const website = graph.find((node) => node["@type"] === "WebSite");
@@ -79,19 +69,9 @@ describe("machine-readable identity", () => {
     });
     expect(website).toMatchObject({ name: OWNER.name, url: `${SITE_URL}/` });
     expect(profilePage).toMatchObject({ mainEntity: { "@id": `${SITE_URL}/#person` } });
-    expect(graph.filter((node) => node["@type"] === "SoftwareApplication")).toHaveLength(
-      PROJECTS.length,
-    );
-  });
-
-  it("describes each project at its canonical URL", () => {
-    const project = PROJECTS.find((item) => !item.externalUrl)!;
-
-    expect(buildProjectJsonLd(project)).toMatchObject({
-      name: project.name,
-      url: `${SITE_URL}/projects/${project.id}`,
-      author: { name: OWNER.name },
-    });
+    expect(graph.filter((node) => node["@type"] === "SoftwareApplication")).toEqual([
+      expect.objectContaining({ name: FEATURED_PROJECT.name, url: FEATURED_PROJECT.href }),
+    ]);
   });
 
   it("escapes HTML-opening characters before embedding JSON-LD", () => {
@@ -102,12 +82,10 @@ describe("machine-readable identity", () => {
     const llmsText = buildLlmsText();
 
     expect(llmsText).toContain(`# ${OWNER.name}`);
-    expect(llmsText).toContain(`${SITE_URL}/contact`);
-    expect(llmsText).toContain(`${SITE_URL}/writing`);
-    for (const project of PROJECTS) {
-      expect(llmsText).toContain(
-        project.externalUrl ? projectHref(project) : `${SITE_URL}${projectHref(project)}`,
-      );
-    }
+    expect(llmsText).toContain(`${SITE_URL}/`);
+    expect(llmsText).toContain(YOUTUBE_CHANNEL_URL);
+    expect(llmsText).toContain(FEATURED_PROJECT.href);
+    expect(llmsText).not.toContain(`${SITE_URL}/videos`);
+    expect(llmsText).not.toContain("/projects/");
   });
 });
